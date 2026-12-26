@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Hỗ trợ Đánh giá ĐRL",
+  "version": "1.0",
+  "description": "Tự động tính tổng và auto tick điểm rèn luyện",
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["storage.js", "sv-mode.js", "faculty-mode.js", "content.js"]
+    }
+  ]
+}
