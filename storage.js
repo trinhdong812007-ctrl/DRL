@@ -23,6 +23,7 @@
   const FACULTY_PROCESSED_KEY = 'drl-helper-faculty-processed-mssv';
   const FACULTY_PENDING_KEY = 'drl-helper-faculty-pending-student';
   const FACULTY_STATS_KEY = 'drl-helper-faculty-batch-stats';
+  const FACULTY_REVIEW_KEY = 'drl_faculty_review_list';
   const EYE_CLICKABLE_SELECTOR = 'button, a, [role="button"], input[type="button"], input[type="submit"], .btn';
   const DEBUG = false;
 
@@ -479,6 +480,63 @@
     });
   }
 
+  function loadFacultyReviewList() {
+    const records = [];
+    const parsed = readStorageJson(window.sessionStorage, FACULTY_REVIEW_KEY, null);
+    if (!Array.isArray(parsed)) return records;
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const mssv = normalizeText(item.mssv);
+      const lyDo = normalizeText(item.lyDo);
+      if (!mssv || !lyDo) continue;
+      records.push({
+        mssv: mssv,
+        hoTen: normalizeText(item.hoTen),
+        lyDo: lyDo,
+        thoiGian: item.thoiGian === undefined || item.thoiGian === null ? '' : String(item.thoiGian)
+      });
+    }
+    return records;
+  }
+
+  function saveFacultyReviewList(list) {
+    return writeStorageJson(
+      window.sessionStorage,
+      FACULTY_REVIEW_KEY,
+      Array.isArray(list) && list.length ? list : null
+    );
+  }
+
+  function clearFacultyReviewList() {
+    return writeStorageJson(window.sessionStorage, FACULTY_REVIEW_KEY, null);
+  }
+
+  function addFacultyReviewItem(item) {
+    const mssv = normalizeText(item && item.mssv);
+    const lyDo = normalizeText(item && item.lyDo);
+    if (!mssv || !lyDo) {
+      return { ok: false, added: false, item: null, list: loadFacultyReviewList() };
+    }
+    const list = loadFacultyReviewList();
+    const hoTen = normalizeText(item && item.hoTen);
+    const existing = list.find(function (record) {
+      return record.mssv === mssv && record.lyDo === lyDo;
+    });
+    if (existing) {
+      if (hoTen && !existing.hoTen) existing.hoTen = hoTen;
+      return { ok: true, added: false, item: existing, list: list };
+    }
+    const record = {
+      mssv: mssv,
+      hoTen: hoTen,
+      lyDo: lyDo,
+      thoiGian: new Date().toISOString()
+    };
+    list.push(record);
+    const ok = saveFacultyReviewList(list);
+    return { ok: ok, added: ok, item: record, list: list };
+  }
+
   function loadPanelPosition() {
     const parsed = readStorageJson(window.localStorage, PANEL_POSITION_KEY, null);
     if (!parsed || typeof parsed !== 'object') return null;
@@ -544,6 +602,7 @@
     FACULTY_PROCESSED_KEY: FACULTY_PROCESSED_KEY,
     FACULTY_PENDING_KEY: FACULTY_PENDING_KEY,
     FACULTY_STATS_KEY: FACULTY_STATS_KEY,
+    FACULTY_REVIEW_KEY: FACULTY_REVIEW_KEY,
     EYE_CLICKABLE_SELECTOR: EYE_CLICKABLE_SELECTOR,
     DEBUG: DEBUG,
     state: state,
@@ -585,6 +644,10 @@
     clearFacultyPendingStudent: clearFacultyPendingStudent,
     loadFacultyBatchStats: loadFacultyBatchStats,
     saveFacultyBatchStats: saveFacultyBatchStats,
+    loadFacultyReviewList: loadFacultyReviewList,
+    saveFacultyReviewList: saveFacultyReviewList,
+    clearFacultyReviewList: clearFacultyReviewList,
+    addFacultyReviewItem: addFacultyReviewItem,
     loadPanelPosition: loadPanelPosition,
     savePanelPosition: savePanelPosition,
     loadPanelHidden: loadPanelHidden,

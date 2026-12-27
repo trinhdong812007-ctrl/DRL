@@ -17,7 +17,9 @@
     setChecked,
     detectSectionHeader,
     loadFacultyEvidenceList,
-    saveFacultyEvidenceList
+    saveFacultyEvidenceList,
+    loadFacultyReviewList,
+    addFacultyReviewItem
   } = DRLHelper;
 
   function csvEscapeField(value) {
@@ -73,6 +75,122 @@
     }
     const ok = saveFacultyEvidenceList(list);
     return { ok: ok, isNew: isNew, list: list };
+  }
+
+  function getFacultyStatusReviewReason(tinhTrang) {
+    const status = toSearchText(tinhTrang);
+    if (!status) return '';
+    const svNotGradedKeywords = [
+      'chua gui',
+      'chua cham',
+      'chua nop',
+      'chua danh gia',
+      'chua xac nhan'
+    ];
+    const lopIncompleteKeywords = [
+      'cho lop',
+      'cho cham',
+      'can cham',
+      'dang cho duyet'
+    ];
+    for (const keyword of svNotGradedKeywords) {
+      if (status.indexOf(keyword) !== -1) return 'SV không chấm';
+    }
+    for (const keyword of lopIncompleteKeywords) {
+      if (status.indexOf(keyword) !== -1) return 'Lớp chấm thiếu';
+    }
+    return '';
+  }
+
+  function getFacultyScoreReviewReasons(rows) {
+    const reasons = [];
+    if (!rows || !rows.length) return reasons;
+    let hasSvScore = false;
+    let hasLopScore = false;
+    const inputSelector = 'input[type="checkbox"], input[type="radio"]';
+    for (const row of rows) {
+      if (!isFacultyCriterionRow(row)) continue;
+      const cells = row.cells || [];
+      const svCell = cells[COLS.SV];
+      const lopCell = cells[COLS.Lop];
+      if (!hasSvScore && svCell) {
+        hasSvScore = Array.from(svCell.querySelectorAll(inputSelector)).some(function (input) {
+          return !!input.checked;
+        });
+      }
+      if (!hasLopScore && lopCell) {
+        hasLopScore = Array.from(lopCell.querySelectorAll(inputSelector)).some(function (input) {
+          return !!input.checked;
+        });
+      }
+      if (hasSvScore && hasLopScore) break;
+    }
+    if (!hasSvScore) {
+      reasons.push('SV không chấm');
+    } else if (!hasLopScore) {
+      reasons.push('Lớp chấm thiếu');
+    }
+    return reasons;
+  }
+
+  function recordFacultyReview(student, reason) {
+    const mssv = normalizeText(student && student.mssv);
+    const lyDo = normalizeText(reason);
+    if (!mssv || !lyDo) {
+      return { ok: false, added: false, item: null };
+    }
+    return addFacultyReviewItem({
+      mssv: mssv,
+      hoTen: normalizeText(student && student.hoTen),
+      lyDo: lyDo
+    });
+  }
+
+  function buildFacultyReviewCsv(list) {
+    const lines = ['MSSV,Họ tên,Lý do,Thời gian'];
+    (list || []).forEach(function (item) {
+      lines.push([
+        item.mssv,
+        item.hoTen,
+        item.lyDo,
+        item.thoiGian
+      ].map(csvEscapeField).join(','));
+    });
+    return '\uFEFF' + lines.join('\r\n') + '\r\n';
+  }
+
+  function exportFacultyReviewCsv() {
+    try {
+      const list = loadFacultyReviewList();
+      if (!list.length) {
+        return { ok: true, count: 0, message: 'Danh sách cần kiểm tra đang trống.' };
+      }
+      const csv = buildFacultyReviewCsv(list);
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const urlApi = window.URL || window.webkitURL;
+      if (!urlApi || typeof urlApi.createObjectURL !== 'function') {
+        return { ok: false, count: 0, message: 'Trình duyệt không hỗ trợ xuất CSV.' };
+      }
+      const url = urlApi.createObjectURL(blob);
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, '').replace('T', '-');
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'drl-can-kiem-tra-khoa-' + stamp + '.csv';
+      link.style.display = 'none';
+      (document.body || document.documentElement).appendChild(link);
+      link.click();
+      window.setTimeout(function () {
+        if (link.parentNode) link.parentNode.removeChild(link);
+        if (typeof urlApi.revokeObjectURL === 'function') urlApi.revokeObjectURL(url);
+      }, 1000);
+      return { ok: true, count: list.length, message: 'Đã xuất CSV ' + list.length + ' mục cần kiểm tra.' };
+    } catch (error) {
+      return {
+        ok: false,
+        count: 0,
+        message: 'Lỗi xuất CSV kiểm tra: ' + (error && error.message ? error.message : String(error))
+      };
+    }
   }
 
   function getFacultyHeaderRows(table) {
@@ -557,6 +675,11 @@
     getFacultyRowEvidenceInfo: getFacultyRowEvidenceInfo,
     applyFacultyRules: applyFacultyRules,
     buildFacultyCsv: buildFacultyCsv,
-    upsertFacultyEvidence: upsertFacultyEvidence
+    upsertFacultyEvidence: upsertFacultyEvidence,
+    getFacultyStatusReviewReason: getFacultyStatusReviewReason,
+    getFacultyScoreReviewReasons: getFacultyScoreReviewReasons,
+    recordFacultyReview: recordFacultyReview,
+    buildFacultyReviewCsv: buildFacultyReviewCsv,
+    exportFacultyReviewCsv: exportFacultyReviewCsv
   });
 })();

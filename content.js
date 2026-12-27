@@ -28,6 +28,8 @@
     findPageButtonByText,
     loadFacultyEvidenceList,
     clearFacultyEvidenceList,
+    loadFacultyReviewList,
+    clearFacultyReviewList,
     loadFacultyProcessedMssv,
     saveFacultyProcessedMssv,
     loadFacultyPendingStudent,
@@ -52,7 +54,11 @@
     findFacultyActionControl,
     applyFacultyRules,
     buildFacultyCsv,
-    upsertFacultyEvidence
+    upsertFacultyEvidence,
+    getFacultyStatusReviewReason,
+    getFacultyScoreReviewReasons,
+    recordFacultyReview,
+    exportFacultyReviewCsv
   } = DRLHelper;
 
   let panelMounted = false;
@@ -130,6 +136,11 @@
         #facultyExportCsv:hover:not(:disabled) { background: #1a7f37; border-color: #1a7f37; }
         #facultyClearList { background: #fee2e2; color: #b91c1c; border-color: #fecaca; }
         #facultyClearList:hover:not(:disabled) { background: #fecaca; border-color: #fecaca; }
+        #facultyReviewSummary { margin: 8px 0; font-size: 12px; color: #57606a; }
+        .faculty-buttons + .faculty-buttons { margin-top: 8px; }
+        #facultyExportReviewCsv { background: #f6f8fa; color: #57606a; border-color: #d0d7de; }
+        #facultyExportReviewCsv.is-active { background: #9a6700; color: #fff; border-color: #9a6700; }
+        #facultyExportReviewCsv.is-active:hover:not(:disabled) { background: #7d5100; border-color: #7d5100; }
       </style>
       <div class="panel" id="panel">
         <div class="titlebar" id="titlebar">
@@ -168,6 +179,10 @@
               <button id="facultyExportCsv" type="button">Xuất CSV</button>
               <button id="facultyClearList" type="button">Xóa danh sách</button>
             </div>
+            <div id="facultyReviewSummary">Cần kiểm tra: 0 SV</div>
+            <div class="faculty-buttons">
+              <button id="facultyExportReviewCsv" type="button" disabled>Xuất CSV kiểm tra</button>
+            </div>
           </div>
           <div id="status" role="status">Đang chờ bảng điểm...</div>
         </div>
@@ -192,6 +207,8 @@
     const facultyEvidenceSummary = shadow.getElementById('facultyEvidenceSummary');
     const facultyExportButton = shadow.getElementById('facultyExportCsv');
     const facultyClearButton = shadow.getElementById('facultyClearList');
+    const facultyReviewSummary = shadow.getElementById('facultyReviewSummary');
+    const facultyExportReviewButton = shadow.getElementById('facultyExportReviewCsv');
 
     let actionBusy = false;
     let isSaving = false;
@@ -283,6 +300,33 @@
       return list;
     }
 
+    function syncFacultyReviewButton() {
+      const hasItems = loadFacultyReviewList().length > 0;
+      const locked = actionBusy || isSaving || batchActive;
+      if (facultyExportReviewButton) {
+        facultyExportReviewButton.classList.toggle('is-active', hasItems);
+        facultyExportReviewButton.disabled = !hasItems || locked;
+      }
+    }
+
+    function renderFacultyReviewSummary() {
+      const list = loadFacultyReviewList();
+      const uniqueCount = new Set(list.map(function (item) {
+        return item.mssv;
+      })).size;
+      if (facultyReviewSummary) {
+        facultyReviewSummary.textContent = 'Cần kiểm tra: ' + uniqueCount + ' SV';
+      }
+      syncFacultyReviewButton();
+      return list;
+    }
+
+    function addFacultyReview(student, reason) {
+      const result = recordFacultyReview(student, reason);
+      if (result && result.added) renderFacultyReviewSummary();
+      return result;
+    }
+
     function syncFacultyControls() {
       const locked = actionBusy || isSaving || batchActive;
       const isFaculty = isFacultyColumn(columnSelect.value);
@@ -294,6 +338,7 @@
       }
       if (facultyClearButton) facultyClearButton.disabled = locked;
       if (facultyExportButton) facultyExportButton.disabled = false;
+      syncFacultyReviewButton();
     }
 
     function addFacultyProcessedMssv(mssv) {
@@ -310,6 +355,18 @@
       if (mssv) parts.push(mssv);
       if (hoTen) parts.push(shortenTitle(hoTen, 30));
       return parts.join(' - ') || 'chưa rõ';
+    }
+
+    function getFacultyFlowFailureReason(flow) {
+      const reason = flow && flow.reason;
+      if (reason === 'save-disabled') return 'Lỗi/bỏ qua: nút "Lưu kết quả" bị disabled';
+      if (reason === 'save-not-found') return 'Lỗi/bỏ qua: không tìm thấy nút "Lưu kết quả"';
+      if (reason === 'save-error') return 'Lỗi/bỏ qua: không bấm được nút "Lưu kết quả"';
+      if (reason === 'back-disabled') return 'Lỗi/bỏ qua: nút "Quay lại" bị disabled';
+      if (reason === 'back-not-found') return 'Lỗi/bỏ qua: không tìm thấy nút "Quay lại"';
+      if (reason === 'back-error') return 'Lỗi/bỏ qua: không bấm được nút "Quay lại"';
+      if (reason === 'error') return 'Lỗi/bỏ qua: lỗi khi lưu và quay lại';
+      return 'Lỗi/bỏ qua: không lưu và quay lại được';
     }
 
     function markFacultySkipped(student, reason) {
@@ -675,10 +732,20 @@
       if (!info) return null;
       const rows = getListDataRows(info);
       for (const row of rows) {
-        const student = extractFacultyStudent(row, info);
+        let student = null;
+        try {
+          student = extractFacultyStudent(row, info);
+        } catch (error) {
+          continue;
+        }
         if (!student || !student.mssv) continue;
         if (facultyProcessedMssv.has(student.mssv)) continue;
-        const control = findFacultyActionControl(row, info);
+        let control = null;
+        try {
+          control = findFacultyActionControl(row, info);
+        } catch (error) {
+          control = null;
+        }
         if (!control) {
           return { type: 'missing-action', student: student, row: row };
         }
@@ -692,9 +759,19 @@
       if (!info || !targetMssv) return null;
       const rows = getListDataRows(info);
       for (const row of rows) {
-        const student = extractFacultyStudent(row, info);
+        let student = null;
+        try {
+          student = extractFacultyStudent(row, info);
+        } catch (error) {
+          continue;
+        }
         if (!student || student.mssv !== targetMssv) continue;
-        const control = findFacultyActionControl(row, info);
+        let control = null;
+        try {
+          control = findFacultyActionControl(row, info);
+        } catch (error) {
+          control = null;
+        }
         return { row: row, student: student, control: control };
       }
       return null;
@@ -741,6 +818,7 @@
           return;
         }
         if (next.type === 'candidate') break;
+        addFacultyReview(next.student, 'Lỗi/bỏ qua: không tìm thấy nút mở phiếu ở cột Tác vụ');
         markFacultySkipped(next.student, 'không tìm thấy icon cây bút/nút mở phiếu ở cột Tác vụ');
         next = null;
       }
@@ -753,12 +831,15 @@
       }
 
       const student = next.student;
+      const statusReviewReason = getFacultyStatusReviewReason(student.tinhTrang);
+      if (statusReviewReason) addFacultyReview(student, statusReviewReason);
       if (!saveFacultyPendingStudent({
         mssv: student.mssv,
         hoTen: student.hoTen,
         lop: student.lop,
         tinhTrang: student.tinhTrang
       })) {
+        addFacultyReview(student, 'Lỗi/bỏ qua: không lưu được thông tin tạm vào sessionStorage');
         markFacultySkipped(student, 'không lưu được thông tin tạm vào sessionStorage');
         batchPhase = 'idle';
         refreshReadyState(false);
@@ -800,6 +881,7 @@
         return;
       }
       if (!current.control) {
+        addFacultyReview(current.student, 'Lỗi/bỏ qua: không tìm thấy nút mở phiếu ở cột Tác vụ');
         markFacultySkipped(current.student, 'không tìm thấy icon cây bút/nút mở phiếu ở cột Tác vụ');
         clearFacultyPendingStudent();
         batchPhase = 'idle';
@@ -809,8 +891,14 @@
 
       addFacultyProcessedMssv(student.mssv);
       setStatus('Đang mở phiếu ' + formatFacultyStudentLabel(student) + '...');
-      const clicked = clickElement(current.control);
+      let clicked = false;
+      try {
+        clicked = clickElement(current.control);
+      } catch (error) {
+        clicked = false;
+      }
       if (!clicked) {
+        addFacultyReview(student, 'Lỗi/bỏ qua: không click được nút mở phiếu');
         facultyStats.skipped++;
         saveFacultyBatchStats(facultyStats);
         clearFacultyPendingStudent();
@@ -828,6 +916,7 @@
         return;
       }
       if (!appeared) {
+        addFacultyReview(student, 'Lỗi/bỏ qua: không tải được phiếu');
         facultyStats.skipped++;
         saveFacultyBatchStats(facultyStats);
         clearFacultyPendingStudent();
@@ -853,9 +942,10 @@
       syncFacultyControls();
       const token = batchToken;
       let finalMessage = null;
+      let pending = null;
 
       try {
-        const pending = loadFacultyPendingStudent();
+        pending = loadFacultyPendingStudent();
         if (!pending || !pending.mssv) {
           endBatchMode();
           finalMessage = 'Không tìm thấy thông tin sinh viên đang chờ từ trang danh sách Khoa. Đã dừng batch Khoa.';
@@ -864,9 +954,15 @@
 
         const rows = Array.from(document.querySelectorAll(ROOT_SELECTOR));
         if (!rows.length) {
+          addFacultyReview(pending, 'Lỗi/bỏ qua: không tìm thấy bảng điểm trên phiếu');
           endBatchMode();
           finalMessage = buildFacultyCompletionMessage('Không tìm thấy bảng điểm hợp lệ, đã dừng batch Khoa.');
           return;
+        }
+
+        const scoreReviewReasons = getFacultyScoreReviewReasons(rows);
+        for (const reason of scoreReviewReasons) {
+          addFacultyReview(pending, reason);
         }
 
         setStatus('Đang đánh giá Khoa cho ' + formatFacultyStudentLabel(pending) + '...');
@@ -911,6 +1007,7 @@
         setStatus(lines.join('\n'));
 
         if (outcome.failed > 0) {
+          addFacultyReview(pending, 'Lỗi/bỏ qua: không cập nhật được ' + outcome.failed + ' ô Khoa');
           endBatchMode();
           finalMessage = lines.join('\n') + '\nĐã dừng batch Khoa để tránh lưu phiếu sai.';
           return;
@@ -927,6 +1024,9 @@
           return;
         }
         if (!flow || !flow.ok) {
+          if (!flow || !flow.stopped) {
+            addFacultyReview(pending, getFacultyFlowFailureReason(flow));
+          }
           endBatchMode();
           finalMessage = flow && flow.stopped
             ? 'Đã dừng theo yêu cầu.'
@@ -940,6 +1040,11 @@
           ' (' + evidenceCount + ' minh chứng). Đang kiểm tra SV tiếp theo...');
       } catch (error) {
         console.error(error);
+        const failedStudent = pending || loadFacultyPendingStudent();
+        if (failedStudent && failedStudent.mssv) {
+          addFacultyReview(failedStudent, 'Lỗi/bỏ qua: lỗi xử lý phiếu (' +
+            (error && error.message ? error.message : String(error)) + ')');
+        }
         if (batchActive) endBatchMode();
         finalMessage = 'Lỗi xử lý phiếu Khoa: ' + (error && error.message ? error.message : String(error));
       } finally {
@@ -1126,14 +1231,35 @@
 
     function clearFacultyEvidence() {
       if (actionBusy || isSaving || batchActive) return;
-      const list = loadFacultyEvidenceList();
-      if (list.length > 0 && typeof window.confirm === 'function') {
-        const confirmed = window.confirm('Xóa toàn bộ danh sách ' + list.length + ' SV có minh chứng của phiên này?');
+      const evidenceList = loadFacultyEvidenceList();
+      const reviewList = loadFacultyReviewList();
+      if ((evidenceList.length > 0 || reviewList.length > 0) && typeof window.confirm === 'function') {
+        const parts = [];
+        if (evidenceList.length > 0) parts.push('danh sách ' + evidenceList.length + ' SV có minh chứng');
+        if (reviewList.length > 0) parts.push('danh sách ' + reviewList.length + ' mục cần kiểm tra');
+        const confirmed = window.confirm('Xóa toàn bộ ' + parts.join(' và ') + ' của phiên này?');
         if (!confirmed) return;
       }
       clearFacultyEvidenceList();
+      clearFacultyReviewList();
       renderFacultyEvidenceSummary();
-      setStatus('Đã xóa danh sách sinh viên có minh chứng.');
+      renderFacultyReviewSummary();
+      setStatus('Đã xóa danh sách sinh viên có minh chứng và danh sách cần kiểm tra.');
+    }
+
+    function exportFacultyReview() {
+      const result = exportFacultyReviewCsv();
+      const message = result && result.message ? result.message : 'Lỗi xuất CSV kiểm tra.';
+      if (result && result.ok) {
+        renderFacultyReviewSummary();
+        if (batchActive) {
+          appendStatus(message);
+        } else {
+          setStatus(message);
+        }
+      } else {
+        setStatus(message);
+      }
     }
 
     function persistBatchConfigFromControls(columnKey) {
@@ -1166,14 +1292,17 @@
       persistBatchConfigFromControls(columnKey);
       if (isFacultyColumn(columnKey)) {
         renderFacultyEvidenceSummary();
+        renderFacultyReviewSummary();
       }
       syncFacultyControls();
       refreshReadyState(true);
     });
     facultyExportButton.addEventListener('click', exportFacultyCsv);
     facultyClearButton.addEventListener('click', clearFacultyEvidence);
+    facultyExportReviewButton.addEventListener('click', exportFacultyReview);
     syncFacultyControls();
     renderFacultyEvidenceSummary();
+    renderFacultyReviewSummary();
 
     async function runSaveAndBackFlow(options) {
       const batchMode = !!(options && options.batchMode);
@@ -1183,7 +1312,8 @@
         saved: false,
         backClicked: false,
         leftDetail: false,
-        stopped: false
+        stopped: false,
+        reason: ''
       };
       if (isSaving) return flowResult;
       const alreadyBusy = !!(options && options.alreadyBusy);
@@ -1209,6 +1339,7 @@
 
         const saveResult = findPageButtonByText('Lưu kết quả');
         if (!saveResult.ok) {
+          flowResult.reason = saveResult.reason === 'disabled' ? 'save-disabled' : 'save-not-found';
           if (saveResult.reason === 'disabled') {
             appendStatus('Lỗi: Nút "Lưu kết quả" đang bị disabled, dừng tự động lưu và quay lại.');
           } else {
@@ -1225,6 +1356,7 @@
           saveSubmitted = true;
           awaitingListReturn = true;
         } catch (error) {
+          flowResult.reason = 'save-error';
           appendStatus('Lỗi: Không bấm được nút "Lưu kết quả": ' + (error && error.message ? error.message : String(error)));
           return flowResult;
         }
@@ -1238,6 +1370,7 @@
 
         const backResult = findPageButtonByText('Quay lại');
         if (!backResult.ok) {
+          flowResult.reason = backResult.reason === 'disabled' ? 'back-disabled' : 'back-not-found';
           if (backResult.reason === 'disabled') {
             appendStatus('Lỗi: Nút "Quay lại" đang bị disabled, không tự động thoát trang.');
           } else {
@@ -1252,12 +1385,14 @@
           backClicked = true;
           flowResult.backClicked = true;
         } catch (error) {
+          flowResult.reason = 'back-error';
           appendStatus('Lỗi: Không bấm được nút "Quay lại": ' + (error && error.message ? error.message : String(error)));
           return flowResult;
         }
         appendStatus('Đã bấm "Quay lại".');
         await waitForScoreTableToLeave(5000);
       } catch (error) {
+        flowResult.reason = 'error';
         console.error(error);
         appendStatus('Lỗi khi lưu và quay lại: ' + (error && error.message ? error.message : String(error)));
       } finally {
