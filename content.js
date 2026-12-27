@@ -8,7 +8,6 @@
     ROOT_SELECTOR,
     COLS,
     COL_LABELS,
-    DEFAULT_TARGET,
     AUTO_BATCH_DONE_MESSAGE,
     DEBUG,
     state,
@@ -152,10 +151,6 @@
         </div>
         <div class="row" id="topRow">
           <div class="field">
-            <label for="target">Điểm mục tiêu</label>
-            <input id="target" type="number" min="0" step="1" value="${DEFAULT_TARGET}">
-          </div>
-          <div class="field">
             <label for="column">Cột đích</label>
             <select id="column">
               <option value="SV" selected>SV</option>
@@ -195,7 +190,6 @@
     const runButton = shadow.getElementById('run');
     const stopButton = shadow.getElementById('stop');
     const statusBox = shadow.getElementById('status');
-    const targetInput = shadow.getElementById('target');
     const columnSelect = shadow.getElementById('column');
     const panel = shadow.getElementById('panel');
     const titlebar = shadow.getElementById('titlebar');
@@ -219,7 +213,6 @@
     if (batchConfig && COLS[batchConfig.columnKey]) {
       columnSelect.value = batchConfig.columnKey;
     }
-    targetInput.value = String(batchConfig ? batchConfig.target : DEFAULT_TARGET);
     let facultyProcessedMssv = loadFacultyProcessedMssv();
     let facultyStats = loadFacultyBatchStats();
     let batchPhase = 'idle';
@@ -551,11 +544,11 @@
       setStatus(AUTO_BATCH_DONE_MESSAGE);
     }
 
-    function startListBatch(target, columnKey) {
+    function startListBatch(columnKey) {
       batchToken++;
       processedKeys = new Set();
       saveProcessedKeys(processedKeys);
-      batchConfig = { mode: 'standard', target: target, columnKey: columnKey };
+      batchConfig = { mode: 'standard', columnKey: columnKey };
       saveBatchConfig(batchConfig);
       writeBatchActive(true);
       batchPhase = 'idle';
@@ -649,10 +642,9 @@
 
       const cfg = batchConfig || loadBatchConfig();
       if (isFacultyColumn(cfg.columnKey)) return;
-      const target = Number(cfg.target);
       const columnKey = cfg.columnKey;
       const colIndex = COLS[columnKey];
-      if (!Number.isInteger(target) || target < 0 || !colIndex) {
+      if (!colIndex) {
         endBatchMode();
         refreshReadyState(false);
         setStatus('Cấu hình tự động không hợp lệ, đã dừng tự động.');
@@ -662,7 +654,6 @@
       detailAutoHandled = true;
       batchPhase = 'processing';
       state.stopRequested = false;
-      targetInput.value = String(target);
       columnSelect.value = columnKey;
       actionBusy = true;
       isSaving = false;
@@ -670,7 +661,7 @@
       stopButton.disabled = false;
       let finalMessage = null;
 
-      setStatus('Đang tự động tick điểm (mục tiêu ' + target + 'đ, cột ' + (COL_LABELS[columnKey] || columnKey) + ')...');
+      setStatus('Đang tự động tick điểm (cột ' + (COL_LABELS[columnKey] || columnKey) + ')...');
 
       try {
         const rows = Array.from(document.querySelectorAll(ROOT_SELECTOR));
@@ -679,7 +670,7 @@
           finalMessage = 'Không tìm thấy bảng điểm hợp lệ, đã dừng tự động.';
           return;
         }
-        const outcome = await processTable(rows, colIndex, target, columnKey);
+        const outcome = await processTable(rows, colIndex, columnKey);
         if (state.stopRequested || !batchActive) {
           if (batchActive) endBatchMode();
           finalMessage = outcome && outcome.stopped
@@ -787,7 +778,7 @@
       clearFacultyEvidenceList();
       renderFacultyEvidenceSummary();
       columnSelect.value = 'Khoa';
-      batchConfig = { mode: 'faculty', target: 0, columnKey: 'Khoa' };
+      batchConfig = { mode: 'faculty', columnKey: 'Khoa' };
       saveBatchConfig(batchConfig);
       writeBatchActive(true);
       batchPhase = 'idle';
@@ -1264,14 +1255,8 @@
 
     function persistBatchConfigFromControls(columnKey) {
       const isFaculty = isFacultyColumn(columnKey);
-      const rawTarget = String(targetInput.value || '').trim();
-      const numericTarget = Number(rawTarget);
-      const target = isFaculty
-        ? 0
-        : (rawTarget && Number.isInteger(numericTarget) && numericTarget >= 0 ? numericTarget : DEFAULT_TARGET);
       batchConfig = {
         mode: isFaculty ? 'faculty' : 'standard',
-        target: target,
         columnKey: columnKey
       };
       saveBatchConfig(batchConfig);
@@ -1457,7 +1442,7 @@
         if (forceStatus) {
           setStatus(isFaculty
             ? 'Đang ở trang phiếu chi tiết. Chế độ Khoa chạy hàng loạt từ trang danh sách Khoa.'
-            : 'Sẵn sàng. Nhập điểm mục tiêu, chọn cột đích và bấm Auto tick.');
+            : 'Sẵn sàng. Chọn cột đích và bấm Auto tick.');
         }
         return;
       }
@@ -1587,13 +1572,6 @@
         return;
       }
 
-      const rawTarget = String(targetInput.value || '').trim();
-      const target = Number(rawTarget);
-      if (!rawTarget || !Number.isInteger(target) || target < 0) {
-        setStatus('Điểm mục tiêu phải là số nguyên không âm.');
-        return;
-      }
-
       if (!hasScoreTable()) {
         if (findFacultyListInfo()) {
           setStatus('Trang danh sách Khoa: hãy chọn Cột đích là Khoa rồi bấm Auto tick.');
@@ -1601,7 +1579,7 @@
         }
         const listInfo = findListTable();
         if (listInfo) {
-          startListBatch(target, columnKey);
+          startListBatch(columnKey);
           return;
         }
       }
@@ -1618,7 +1596,7 @@
             setStatus('Không tìm thấy bảng điểm (client-phieu-danh-gia-detail).');
             return;
           }
-          const outcome = await processTable(rows, colIndex, target, columnKey);
+          const outcome = await processTable(rows, colIndex, columnKey);
           setStatus(outcome.message);
           if (outcome.ok && autoSaveToggle.checked) {
             autoFlowStarted = true;

@@ -13,10 +13,9 @@ Chrome Extension (Manifest V3) hỗ trợ tự động chấm Điểm rèn luy�
 
 - Nhấn `Alt + D` để mở hoặc ẩn bảng điều khiển.
 - Chọn `Cột đích`:
-  - `SV`: xử lý bảng điểm/danh sách sinh viên và tối ưu các môn được tick theo `Điểm mục tiêu`.
+  - `SV`: xử lý bảng điểm/danh sách sinh viên và chọn tổ hợp điểm hợp lệ tối đa (tôn trọng trần mục, nhóm radio và điều kiện minh chứng).
   - `Lớp`: xử lý danh sách lớp và phiếu chi tiết lớp.
   - `Khoa`: xử lý bảng Khoa; chỉ tick cột Khoa cho dòng có minh chứng, hỗ trợ `Xuất CSV` (UTF-8 có BOM) và `Xóa danh sách` minh chứng đã lưu.
-- `Điểm mục tiêu`: tổng điểm mong muốn khi chấm tự động (không áp dụng cho chế độ Khoa).
 - `Auto tick`: bắt đầu xử lý theo cột đích đã chọn.
 - `Dừng`: dừng phiên đang chạy.
 - `Tự động lưu và quay lại sau khi tick`: tự bấm lưu và quay lại danh sách sau khi xử lý xong phiếu.

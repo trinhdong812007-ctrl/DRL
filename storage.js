@@ -7,7 +7,6 @@
   const ROOT_SELECTOR = 'client-phieu-danh-gia-detail .table-responsive table.smart-form tbody tr';
   const COLS = { SV: 2, Lop: 3, Khoa: 4 };
   const COL_LABELS = { SV: 'SV', Lop: 'Lớp', Khoa: 'Khoa' };
-  const DEFAULT_TARGET = 80;
   const SCORE_RE = /([+-]\d+)\s*đ/i;
   const MAX_RE = /tối đa\s*(\d+)\s*(?:điểm|đ)/i;
   const SECTION_HEADER_RE = /^\s*[1-5]\.\s+/;
@@ -144,27 +143,19 @@
       }
       if (COLS[columnKey]) {
         if (isFacultyColumn(columnKey)) {
-          return { mode: 'faculty', target: 0, columnKey: 'Khoa' };
+          return { mode: 'faculty', columnKey: 'Khoa' };
         }
-        const target = Number(parsed.target);
-        if (Number.isInteger(target) && target >= 0) {
-          return { mode: 'standard', target: target, columnKey: columnKey };
-        }
+        return { mode: 'standard', columnKey: columnKey };
       }
     }
-    return { mode: 'standard', target: DEFAULT_TARGET, columnKey: 'SV' };
+    return { mode: 'standard', columnKey: 'SV' };
   }
 
   function saveBatchConfig(config) {
     const columnKey = config && COLS[config.columnKey] ? String(config.columnKey) : 'SV';
     const isFaculty = isFacultyColumn(columnKey);
-    const rawTarget = Number(config && config.target);
-    const target = isFaculty
-      ? 0
-      : (Number.isInteger(rawTarget) && rawTarget >= 0 ? rawTarget : DEFAULT_TARGET);
     writeStorageJson(window.localStorage, AUTO_BATCH_CONFIG_KEY, {
       mode: isFaculty ? 'faculty' : 'standard',
-      target: target,
       columnKey: isFaculty ? 'Khoa' : columnKey
     });
   }
@@ -586,7 +577,6 @@
     ROOT_SELECTOR: ROOT_SELECTOR,
     COLS: COLS,
     COL_LABELS: COL_LABELS,
-    DEFAULT_TARGET: DEFAULT_TARGET,
     SCORE_RE: SCORE_RE,
     MAX_RE: MAX_RE,
     SECTION_HEADER_RE: SECTION_HEADER_RE,

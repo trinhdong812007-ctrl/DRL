@@ -510,9 +510,9 @@
       if (!currentSection) return;
       if (cells.length < 6) return;
 
-      const targetCell = cells[colIndex];
-      if (!targetCell) return;
-      const input = targetCell.querySelector('input[type="checkbox"], input[type="radio"]');
+      const columnCell = cells[colIndex];
+      if (!columnCell) return;
+      const input = columnCell.querySelector('input[type="checkbox"], input[type="radio"]');
       if (!input || input.disabled) return;
 
       const scoreText = normalizeText(cells[1].innerText || cells[1].textContent || '');
@@ -693,7 +693,7 @@
     return dp;
   }
 
-  function optimizeSelections(sections, groups, target, warnings) {
+  function optimizeSelections(sections, groups, warnings) {
     const sectionDP = new Map();
     for (const section of sections) {
       sectionDP.set(section.id, buildSectionDP(section));
@@ -745,65 +745,37 @@
 
     function evaluate(assignment) {
       const fixedBySection = new Map();
-      let fixedTotal = 0;
+      let total = 0;
       for (const entry of assignment) {
         if (!entry || !entry.option) continue;
-        fixedTotal += entry.score;
+        total += entry.score;
         const sectionId = entry.section.id;
         fixedBySection.set(sectionId, (fixedBySection.get(sectionId) || 0) + entry.score);
       }
 
-      const budget = target - fixedTotal;
-      let combined = new Map([[0, null]]);
-
+      const chainsBySection = new Map();
       for (const section of sections) {
         const fixed = fixedBySection.get(section.id) || 0;
         const remainCap = section.cap - fixed;
         const dp = sectionDP.get(section.id);
-        const localOptions = [];
+        let bestSum = -1;
+        let bestChain = null;
         for (const entry of dp) {
-          if (entry[0] <= remainCap) {
-            localOptions.push(entry);
+          if (entry[0] <= remainCap && entry[0] > bestSum) {
+            bestSum = entry[0];
+            bestChain = entry[1];
           }
         }
-        if (!localOptions.length) return;
-
-        const next = new Map();
-        for (const totalEntry of combined) {
-          const totalSum = totalEntry[0];
-          const comboChain = totalEntry[1];
-          for (const localEntry of localOptions) {
-            const localSum = localEntry[0];
-            const chain = localEntry[1];
-            const nextSum = totalSum + localSum;
-            if (!next.has(nextSum)) {
-              next.set(nextSum, {
-                prev: comboChain,
-                sectionId: section.id,
-                chain: chain
-              });
-            }
-          }
-        }
-        combined = next;
-        if (!combined.size) return;
+        if (bestSum < 0) return;
+        total += bestSum;
+        chainsBySection.set(section.id, bestChain);
       }
 
-      let bestLocal = null;
-      for (const localTotal of combined.keys()) {
-        if (localTotal > budget) continue;
-        if (bestLocal === null || localTotal > bestLocal) {
-          bestLocal = localTotal;
-        }
-      }
-      if (bestLocal === null) return;
-
-      const total = fixedTotal + bestLocal;
       if (bestResult === null || total > bestResult.total) {
         bestResult = {
           total: total,
           assignment: assignment.slice(),
-          combinedChain: combined.get(bestLocal)
+          chainsBySection: chainsBySection
         };
       }
     }
@@ -831,13 +803,7 @@
 
     const selectedCheckboxes = [];
     const selectedRadioByGroup = new Map();
-    const sectionChains = new Map();
-
-    let comboNode = bestResult.combinedChain;
-    while (comboNode) {
-      sectionChains.set(comboNode.sectionId, comboNode.chain);
-      comboNode = comboNode.prev;
-    }
+    const sectionChains = bestResult.chainsBySection;
 
     for (const section of sections) {
       let chain = sectionChains.get(section.id);
@@ -861,9 +827,6 @@
 
     return {
       total: bestResult.total,
-      target: target,
-      exact: bestResult.total === target,
-      bestEffort: bestResult.total < target,
       selectedCheckboxes: selectedCheckboxes,
       selectedRadioByGroup: selectedRadioByGroup
     };
@@ -1055,9 +1018,9 @@
       }
 
       if (!current || cells.length < 6) continue;
-      const targetCell = cells[colIndex];
-      if (!targetCell) continue;
-      const input = targetCell.querySelector('input[type="checkbox"], input[type="radio"]');
+      const columnCell = cells[colIndex];
+      if (!columnCell) continue;
+      const input = columnCell.querySelector('input[type="checkbox"], input[type="radio"]');
       if (!input || input.disabled || !input.checked) continue;
 
       const scoreText = normalizeText(cells[1].innerText || cells[1].textContent || '');
@@ -1085,7 +1048,7 @@
     }).join('\n') + rest;
   }
 
-  async function processTable(rows, colIndex, target, columnKey) {
+  async function processTable(rows, colIndex, columnKey) {
     const warnings = [];
     const parsed = parseTable(rows, colIndex, warnings);
 
@@ -1096,11 +1059,11 @@
       };
     }
 
-    const result = optimizeSelections(parsed.sections, parsed.groups, target, warnings);
+    const result = optimizeSelections(parsed.sections, parsed.groups, warnings);
     if (!result) {
       return {
         ok: false,
-        message: 'Không tìm được tổ hợp điểm hợp lệ ≤ ' + target + ' điểm (kiểm tra radio đang chọn sẵn/trần mục).' + formatWarnings(warnings)
+        message: 'Không tìm được tổ hợp điểm hợp lệ (kiểm tra radio đang chọn sẵn/trần mục).' + formatWarnings(warnings)
       };
     }
 
@@ -1113,13 +1076,7 @@
     const columnLabel = COL_LABELS[columnKey] || String(columnKey);
 
     lines.push('Đã auto tick cột ' + columnLabel + '.');
-    if (result.total === target) {
-      lines.push('Mục tiêu: ' + result.total + '/' + target + ' điểm.');
-    } else if (parsed.skippedMissingEvidence > 0) {
-      lines.push('Mục tiêu: ' + target + 'đ (Không đủ mục có minh chứng → đã chọn cao nhất: ' + result.total + 'đ).');
-    } else {
-      lines.push('Mục tiêu: ' + result.total + '/' + target + ' điểm (đã chọn tổng cao nhất ≤ ' + target + ').');
-    }
+    lines.push('Tổng điểm chọn: ' + result.total + ' điểm (tổ hợp hợp lệ tối đa).');
     if (actual.total !== result.total) {
       lines.push('Tổng thực tế sau khi tick: ' + actual.total + ' điểm (dự kiến ' + result.total + ').');
     } else {
